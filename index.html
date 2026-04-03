@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RSVP App</title>
+
+<!-- Firebase -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+
+<style>
+  * { box-sizing:border-box; margin:0; padding:0; font-family:Arial, sans-serif; }
+  body { background:#f0f4f8; display:flex; justify-content:center; align-items:center; min-height:100vh; padding:20px; }
+  .container { background:white; padding:30px; border-radius:12px; max-width:420px; width:100%; text-align:center; box-shadow:0 10px 30px rgba(0,0,0,0.1); }
+  h1,h2 { margin-bottom:10px; }
+  input, select, button { width:100%; padding:10px; margin:6px 0; border-radius:6px; border:1px solid #ccc; font-size:14px; }
+  button { background:#1e40af; color:white; font-weight:bold; cursor:pointer; transition:0.2s; border:none; }
+  button:hover:not(:disabled){background:#1a35a0;} button:disabled { background:#93a8d4; cursor:not-allowed; }
+  #message, #loginError { font-size:13px; min-height:18px; margin-top:6px; color:#dc2626; }
+  .tally-box{margin-top:20px;padding:16px;background:#f0f4ff;border-radius:10px;border:1px solid #dce4ff;}
+  .tally-title{font-size:11px;font-weight:bold;color:#6b7280;margin-bottom:10px; display:flex; align-items:center; justify-content:center; gap:6px;}
+  .live-dot{width:8px;height:8px;border-radius:50%;background:#22c55e;display:inline-block;animation:livepulse 1.6s infinite;}
+  @keyframes livepulse{0%,100%{opacity:1;transform:scale(1);}50%{opacity:0.4;transform:scale(0.7);}}
+  .tally-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px;}
+  .tally-card{background:white;border-radius:8px;padding:10px;border:1px solid #e5e7eb;}
+  .tally-number{font-size:2rem;font-weight:bold; margin-bottom:5px;}
+  .bump{animation:numberbump 0.4s cubic-bezier(0.22,1,0.36,1);}
+  @keyframes numberbump{0%{transform:scale(1.6);}100%{transform:scale(1);}}
+  .yes-num{color:#16a34a;} .no-num{color:#dc2626;} .tot-num{color:#1e40af;} .tally-label{font-size:11px;color:#6b7280;}
+  .progress-wrap{background:#fee2e2;border-radius:20px;height:9px;overflow:hidden;}
+  .progress-fill{height:100%;background:#16a34a;width:0%;transition:width 0.5s;}
+  .progress-label{font-size:11px;color:#6b7280;margin-top:6px;}
+  .stat-row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #f0f0f0;font-size:14px;}
+  .stat-row:last-child{border-bottom:none;}
+  .stat-val{font-weight:bold;color:#1e40af;}
+  #hostLink{font-size:12px;color:#9ca3af;margin-top:12px;display:inline-block;cursor:pointer;}
+  #hostLink:hover{color:#1e40af;}
+</style>
+</head>
+<body>
+
+<!-- GUEST FORM -->
+<div class="container" id="guestDiv">
+  <h1>You're Invited 🎉</h1>
+  <p style="color:#6b7280;font-size:13px;">Let us know if you'll be joining!</p>
+
+  <input type="text" id="name" placeholder="Your Name">
+  <select id="attendance" onchange="toggleGuests()">
+    <option value="">Will you attend?</option>
+    <option value="Yes">Yes ✅</option>
+    <option value="No">No 😔</option>
+  </select>
+
+  <div id="guestDetails" style="display:none;">
+    <input type="number" id="adults" placeholder="Number of Adults" min="0">
+    <input type="number" id="kids" placeholder="Number of Kids" min="0">
+  </div>
+
+  <button id="submitBtn" onclick="submitRSVP()">Confirm RSVP</button>
+  <p id="message"></p>
+
+  <!-- Live tally -->
+  <div class="tally-box">
+    <div class="tally-title"><span class="live-dot"></span> Live Tally</div>
+    <div class="tally-grid">
+      <div class="tally-card"><div class="tally-number yes-num" id="tallyYes">0</div><div class="tally-label">Attending</div></div>
+      <div class="tally-card"><div class="tally-number no-num" id="tallyNo">0</div><div class="tally-label">Can't make it</div></div>
+      <div class="tally-card"><div class="tally-number tot-num" id="tallyTotal">0</div><div class="tally-label">Responses</div></div>
+    </div>
+    <div class="progress-wrap"><div class="progress-fill" id="progressFill"></div></div>
+    <div class="progress-label" id="progressLabel">No responses yet</div>
+  </div>
+
+  <span id="hostLink" onclick="showHostLogin()">Host Login</span>
+</div>
+
+<!-- HOST LOGIN -->
+<div class="container" id="hostDiv" style="display:none;">
+  <h2>🔐 Host Login</h2>
+  <input type="email" id="email" placeholder="Email">
+  <input type="password" id="password" placeholder="Password">
+  <button onclick="login()">Login</button>
+  <p id="loginError"></p>
+  <span style="font-size:12px;cursor:pointer;color:#9ca3af;" onclick="showGuest()">← Back to RSVP</span>
+</div>
+
+<!-- ADMIN DASHBOARD -->
+<div class="container" id="adminDiv" style="display:none;">
+  <h2>📋 Dashboard</h2>
+  <div style="margin:16px 0;">
+    <div class="stat-row"><span>✅ Attending</span><span class="stat-val" id="dashYes">0</span></div>
+    <div class="stat-row"><span>❌ Can't make it</span><span class="stat-val" id="dashNo">0</span></div>
+    <div class="stat-row"><span>👤 Total Adults</span><span class="stat-val" id="totalAdults">0</span></div>
+    <div class="stat-row"><span>🧒 Total Kids</span><span class="stat-val" id="totalKids">0</span></div>
+    <div class="stat-row"><span>👥 Total People</span><span class="stat-val" id="totalGuests">0</span></div>
+  </div>
+  <button onclick="logout()" style="background:#dc2626;">Logout</button>
+</div>
+
+<script>
+  // Firebase config (corrected storageBucket)
+  const firebaseConfig = {
+   apiKey: "AIzaSyBixwPFIBt2dyDgXKzB6Qa3A6Wkk-YkPnM",
+
+  authDomain: "rsvp-app-eb0cd.firebaseapp.com",
+
+  projectId: "rsvp-app-eb0cd",
+
+  storageBucket: "rsvp-app-eb0cd.firebasestorage.app",
+
+  messagingSenderId: "403793393242",
+
+  appId: "1:403793393242:web:0498f2e2ebac41e7e7ca63",
+
+  measurementId: "G-WH6QVSWFJC"
+
+  };
+  firebase.initializeApp(firebaseConfig);
+  const db = firebase.firestore();
+  const auth = firebase.auth();
+
+  function toggleGuests() {
+    const isYes = document.getElementById("attendance").value === "Yes";
+    document.getElementById("guestDetails").style.display = isYes ? "block" : "none";
+    if (!isYes) { document.getElementById("adults").value=""; document.getElementById("kids").value=""; }
+  }
+
+  function bumpNumber(id,newVal){
+    const el=document.getElementById(id);
+    el.textContent=newVal;
+    el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump");
+  }
+
+  // Live tally for guests
+  db.collection("rsvps").onSnapshot(snapshot=>{
+    let yes=0,no=0;
+    snapshot.forEach(doc=>{
+      const d=doc.data();
+      if(d.attendance==="Yes") yes++; else if(d.attendance==="No") no++;
+    });
+    const total=yes+no;
+    bumpNumber("tallyYes",yes); bumpNumber("tallyNo",no); bumpNumber("tallyTotal",total);
+    const pct=total>0?Math.round((yes/total)*100):0;
+    document.getElementById("progressFill").style.width=pct+"%";
+    document.getElementById("progressLabel").textContent=total>0?`${pct}% attending`:"No responses yet";
+  });
+
+  function submitRSVP(){
+    const name=document.getElementById("name").value.trim();
+    const attendance=document.getElementById("attendance").value;
+    const adults=Number(document.getElementById("adults").value||0);
+    const kids=Number(document.getElementById("kids").value||0);
+    const btn=document.getElementById("submitBtn");
+    const msgEl=document.getElementById("message");
+    if(!name||!attendance){ msgEl.style.color="#dc2626"; msgEl.textContent="Fill name & attendance"; return; }
+    btn.disabled=true; btn.textContent="Saving…"; msgEl.textContent="";
+    db.collection("rsvps").add({
+      name, attendance, adults:attendance==="Yes"?adults:0, kids:attendance==="Yes"?kids:0,
+      timestamp:firebase.firestore.FieldValue.serverTimestamp()
+    })
+    .then(()=>{
+      msgEl.style.color="#16a34a";
+      msgEl.textContent=attendance==="Yes"?"🎉 Confirmed!":"💌 Got it!";
+      document.getElementById("name").value=""; document.getElementById("attendance").value="";
+      document.getElementById("adults").value=""; document.getElementById("kids").value=""; document.getElementById("guestDetails").style.display="none";
+      btn.textContent="Submitted ✓";
+    })
+    .catch(err=>{ console.error(err); msgEl.style.color="#dc2626"; msgEl.textContent="Error. Try again"; btn.disabled=false; btn.textContent="Confirm RSVP"; });
+  }
+
+  function showHostLogin(){ document.getElementById("guestDiv").style.display="none"; document.getElementById("hostDiv").style.display="block"; }
+  function showGuest(){ document.getElementById("hostDiv").style.display="none"; document.getElementById("guestDiv").style.display="block"; }
+
+  function login(){
+    const email=document.getElementById("email").value;
+    const password=document.getElementById("password").value;
+    const errEl=document.getElementById("loginError"); errEl.textContent="";
+    auth.signInWithEmailAndPassword(email,password)
+      .then(()=>{ document.getElementById("hostDiv").style.display="none"; document.getElementById("adminDiv").style.display="block"; loadDashboard(); })
+      .catch(()=>{ errEl.textContent="Incorrect email or password"; });
+  }
+
+  function logout(){ auth.signOut().then(()=>{ document.getElementById("adminDiv").style.display="none"; document.getElementById("guestDiv").style.display="block"; }); }
+
+  function loadDashboard(){
+    db.collection("rsvps").onSnapshot(snapshot=>{
+      let yes=0,no=0,adults=0,kids=0;
+      snapshot.forEach(doc=>{
+        const d=doc.data();
+        if(d.attendance==="Yes"){ yes++; adults+=d.adults||0; kids+=d.kids||0; } else if(d.attendance==="No"){ no++; }
+      });
+      document.getElementById("dashYes").textContent=yes;
+      document.getElementById("dashNo").textContent=no;
+      document.getElementById("totalAdults").textContent=adults;
+      document.getElementById("totalKids").textContent=kids;
+      document.getElementById("totalGuests").textContent=adults+kids;
+    });
+  }
+</script>
+
+</body>
+</html>
